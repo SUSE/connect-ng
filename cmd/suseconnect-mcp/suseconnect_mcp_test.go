@@ -68,6 +68,41 @@ func TestToolExecutionWithInvalidInputs(t *testing.T) {
 			},
 			errorMsg: "Please provide the product identifier in this format",
 		},
+		{
+			name: "SearchPackage with empty query",
+			testFunc: func() (*mcp.CallToolResult, JSONOutput, error) {
+				return SearchPackage(ctx, req, SearchPackageInput{Query: "", Product: "SLES/15.6/x86_64"})
+			},
+			errorMsg: "Please provide a package name to search for",
+		},
+		{
+			name: "SearchPackage with whitespace-only query",
+			testFunc: func() (*mcp.CallToolResult, JSONOutput, error) {
+				return SearchPackage(ctx, req, SearchPackageInput{Query: "   ", Product: "SLES/15.6/x86_64"})
+			},
+			errorMsg: "Please provide a package name to search for",
+		},
+		{
+			name: "SearchPackage with invalid triplet format",
+			testFunc: func() (*mcp.CallToolResult, JSONOutput, error) {
+				return SearchPackage(ctx, req, SearchPackageInput{Query: "gcc", Product: "invalid-format"})
+			},
+			errorMsg: "Please provide the base product in this format",
+		},
+		{
+			name: "SearchPackage with empty product",
+			testFunc: func() (*mcp.CallToolResult, JSONOutput, error) {
+				return SearchPackage(ctx, req, SearchPackageInput{Query: "gcc", Product: ""})
+			},
+			errorMsg: "Please provide the base product in this format",
+		},
+		{
+			name: "SearchPackage with only two parts",
+			testFunc: func() (*mcp.CallToolResult, JSONOutput, error) {
+				return SearchPackage(ctx, req, SearchPackageInput{Query: "gcc", Product: "product/version"})
+			},
+			errorMsg: "Please provide the base product in this format",
+		},
 	}
 
 	for _, tt := range tests {
