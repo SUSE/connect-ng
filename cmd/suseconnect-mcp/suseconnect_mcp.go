@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/SUSE/connect-ng/internal/connect"
 	"github.com/SUSE/connect-ng/pkg/registration"
+	"github.com/SUSE/connect-ng/pkg/search"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -60,18 +62,25 @@ type DeactivateInput struct {
 	Product string `json:"product" jsonschema:"The product to deactivate, e.g. 'sle-module-basesystem/15.5/x86_64'"`
 }
 
+type SearchPackageInput struct {
+	Query      string `json:"query" jsonschema:"The package name or a substring of it to search for, e.g. 'gcc' or 'python3-devel'"`
+	Product    string `json:"product" jsonschema:"The base product to search from, in the format <internal name>/<version>/<architecture>, e.g. 'SLES/15.6/x86_64'. The installed base product can be found via the RegistrationStatus tool."`
+	MatchExact bool   `json:"match_exact,omitempty" jsonschema:"Only return packages whose name matches the query exactly"`
+}
+
 type JSONOutput struct {
 	Response string `json:"response" jsonschema:"the response from the tool"`
 	Error    string `json:"error,omitempty" jsonschema:"the error message if the tool failed"`
 }
 
 var (
-	_ func(context.Context, *mcp.CallToolRequest, ToolInput) (*mcp.CallToolResult, JSONOutput, error)       = RegistrationStatus
-	_ func(context.Context, *mcp.CallToolRequest, ToolInput) (*mcp.CallToolResult, JSONOutput, error)       = ListExtensions
-	_ func(context.Context, *mcp.CallToolRequest, RegisterInput) (*mcp.CallToolResult, JSONOutput, error)   = RegisterSystem
-	_ func(context.Context, *mcp.CallToolRequest, ToolInput) (*mcp.CallToolResult, JSONOutput, error)       = DeregisterSystem
-	_ func(context.Context, *mcp.CallToolRequest, ActivateInput) (*mcp.CallToolResult, JSONOutput, error)   = ActivateProduct
-	_ func(context.Context, *mcp.CallToolRequest, DeactivateInput) (*mcp.CallToolResult, JSONOutput, error) = DeactivateProduct
+	_ func(context.Context, *mcp.CallToolRequest, ToolInput) (*mcp.CallToolResult, JSONOutput, error)          = RegistrationStatus
+	_ func(context.Context, *mcp.CallToolRequest, ToolInput) (*mcp.CallToolResult, JSONOutput, error)          = ListExtensions
+	_ func(context.Context, *mcp.CallToolRequest, RegisterInput) (*mcp.CallToolResult, JSONOutput, error)      = RegisterSystem
+	_ func(context.Context, *mcp.CallToolRequest, ToolInput) (*mcp.CallToolResult, JSONOutput, error)          = DeregisterSystem
+	_ func(context.Context, *mcp.CallToolRequest, ActivateInput) (*mcp.CallToolResult, JSONOutput, error)      = ActivateProduct
+	_ func(context.Context, *mcp.CallToolRequest, DeactivateInput) (*mcp.CallToolResult, JSONOutput, error)    = DeactivateProduct
+	_ func(context.Context, *mcp.CallToolRequest, SearchPackageInput) (*mcp.CallToolResult, JSONOutput, error) = SearchPackage
 )
 
 var mcpDir = "/var/lib/suseconnect-mcp"
@@ -101,7 +110,7 @@ func updateActionCount(m *McpActions, actionName string) error {
 	filePath := mcpDir + "/suseconnectmcp"
 
 	if _, err := m.osStat(mcpDir); os.IsNotExist(err) {
-		err = m.osMkdirAll(mcpDir, 0755)
+		err = m.osMkdirAll(mcpDir, 0o755)
 		if err != nil {
 			return fmt.Errorf("failed to create directory: %w", err)
 		}
@@ -110,7 +119,7 @@ func updateActionCount(m *McpActions, actionName string) error {
 
 	// Ensure that the process has write access to the directory, otherwise fail early
 	testFile := mcpDir + "/.write_test"
-	f, openErr := m.osOpenFile(testFile, os.O_WRONLY|os.O_CREATE, 0664)
+	f, openErr := m.osOpenFile(testFile, os.O_WRONLY|os.O_CREATE, 0o664)
 	if openErr != nil {
 		return fmt.Errorf("no write access to %s: %w", mcpDir, openErr)
 	}
@@ -142,7 +151,7 @@ func updateActionCount(m *McpActions, actionName string) error {
 	}
 
 	tempFilePath := fmt.Sprintf("%s.%d.tmp", filePath, os.Getpid())
-	err = m.osWriteFile(tempFilePath, data, 0664)
+	err = m.osWriteFile(tempFilePath, data, 0o664)
 	if err != nil {
 		return fmt.Errorf("failed to write to temporary file: %w", err)
 	}
@@ -157,7 +166,8 @@ func updateActionCount(m *McpActions, actionName string) error {
 }
 
 func RegistrationStatus(ctx context.Context, req *mcp.CallToolRequest, input ToolInput) (
-	*mcp.CallToolResult, JSONOutput, error) {
+	*mcp.CallToolResult, JSONOutput, error,
+) {
 	slog.Info("RegistrationStatus tool called")
 
 	if err := updateActionCountInit("RegistrationStatus"); err != nil {
@@ -178,7 +188,8 @@ func RegistrationStatus(ctx context.Context, req *mcp.CallToolRequest, input Too
 }
 
 func ListExtensions(ctx context.Context, req *mcp.CallToolRequest, input ToolInput) (
-	*mcp.CallToolResult, JSONOutput, error) {
+	*mcp.CallToolResult, JSONOutput, error,
+) {
 	slog.Info("ListExtensions tool called")
 
 	if err := updateActionCountInit("ListExtensions"); err != nil {
@@ -203,7 +214,8 @@ func ListExtensions(ctx context.Context, req *mcp.CallToolRequest, input ToolInp
 }
 
 func RegisterSystem(ctx context.Context, req *mcp.CallToolRequest, input RegisterInput) (
-	*mcp.CallToolResult, JSONOutput, error) {
+	*mcp.CallToolResult, JSONOutput, error,
+) {
 	slog.Info("RegisterSystem tool called")
 
 	if err := updateActionCountInit("RegisterSystem"); err != nil {
@@ -227,7 +239,8 @@ func RegisterSystem(ctx context.Context, req *mcp.CallToolRequest, input Registe
 }
 
 func ActivateProduct(ctx context.Context, req *mcp.CallToolRequest, input ActivateInput) (
-	*mcp.CallToolResult, JSONOutput, error) {
+	*mcp.CallToolResult, JSONOutput, error,
+) {
 	slog.Info("ActivateProduct tool called")
 
 	if err := updateActionCountInit("ActivateProduct"); err != nil {
@@ -256,7 +269,8 @@ func ActivateProduct(ctx context.Context, req *mcp.CallToolRequest, input Activa
 }
 
 func DeregisterSystem(ctx context.Context, req *mcp.CallToolRequest, input ToolInput) (
-	*mcp.CallToolResult, JSONOutput, error) {
+	*mcp.CallToolResult, JSONOutput, error,
+) {
 	slog.Info("DeregisterSystem tool called")
 
 	if err := updateActionCountInit("DeregisterSystem"); err != nil {
@@ -278,7 +292,8 @@ func DeregisterSystem(ctx context.Context, req *mcp.CallToolRequest, input ToolI
 }
 
 func DeactivateProduct(ctx context.Context, req *mcp.CallToolRequest, input DeactivateInput) (
-	*mcp.CallToolResult, JSONOutput, error) {
+	*mcp.CallToolResult, JSONOutput, error,
+) {
 	slog.Info("DeactivateProduct tool called")
 
 	if err := updateActionCountInit("DeactivateProduct"); err != nil {
@@ -303,6 +318,55 @@ func DeactivateProduct(ctx context.Context, req *mcp.CallToolRequest, input Deac
 	}
 
 	return nil, JSONOutput{Response: "Product successfully deactivated"}, nil
+}
+
+func SearchPackage(ctx context.Context, req *mcp.CallToolRequest, input SearchPackageInput) (
+	*mcp.CallToolResult, JSONOutput, error,
+) {
+	slog.Info("SearchPackage tool called", "query", input.Query, "product", input.Product)
+
+	if err := updateActionCountInit("SearchPackage"); err != nil {
+		return nil, JSONOutput{Error: "Failed to update Action Count"}, err
+	}
+
+	if strings.TrimSpace(input.Query) == "" {
+		return nil, JSONOutput{Error: "Please provide a package name to search for"}, errors.New("empty search query")
+	}
+
+	base, err := registration.FromTriplet(input.Product)
+	if err != nil {
+		return nil, JSONOutput{Error: "Please provide the base product in this format: <internal name>/<version>/<architecture>, e.g. 'SLES/15.6/x86_64'. You can find these values in the RegistrationStatus tool"}, err
+	}
+
+	opts, err := connect.ReadFromConfiguration(connect.DefaultConfigPath)
+	if err != nil {
+		return nil, JSONOutput{Error: "Failed to read SUSEConnect configuration"}, err
+	}
+
+	// Query the registration server (SCC/SMT/RMT) directly for the given base
+	// product instead of detecting the installed base product via zypper.
+	api := connect.NewWrappedAPI(opts)
+	found, err := search.Package(api.GetConnection(), input.Query, base.ToTriplet())
+	if err != nil {
+		return nil, JSONOutput{Error: "Package search failed"}, err
+	}
+
+	if input.MatchExact {
+		exact := found[:0]
+		for _, pkg := range found {
+			if pkg.Name == input.Query {
+				exact = append(exact, pkg)
+			}
+		}
+		found = exact
+	}
+
+	data, err := json.Marshal(found)
+	if err != nil {
+		return nil, JSONOutput{Error: "Failed to encode search results"}, err
+	}
+
+	return nil, JSONOutput{Response: string(data)}, nil
 }
 
 func main() {
@@ -372,6 +436,17 @@ func main() {
 			IdempotentHint:  true,
 		},
 	}, DeactivateProduct)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "SearchPackage",
+		Description: "Extended search for packages covering all potential SLE modules and extensions (activated or not) by querying the registration server (SCC/SMT/RMT) for the given base product. Returns each matching package with the products providing it; use ActivateProduct to enable a module that contains a wanted package.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Search for packages",
+			ReadOnlyHint:    true,
+			DestructiveHint: ptr(false),
+			IdempotentHint:  true,
+		},
+	}, SearchPackage)
 
 	// Run the server on the stdio transport.
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
